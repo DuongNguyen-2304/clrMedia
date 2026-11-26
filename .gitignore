@@ -1,0 +1,51 @@
+# Python & Virtualenv
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.venv/
+venv/
+env/
+
+# Runtime Media & Caches
+temp_cache/
+outputs/
+downloads/
+scratch/
+test_artifacts/
+test_multi_inspect/
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.webm
+*.mp3
+*.wav
+
+# AI Models (Auto-downloaded at runtime)
+*.pt
+*.pth
+*.onnx
+*.safetensors
+*.ckpt
+
+# Frontend Dependencies
+landing-page/node_modules/
+landing-page/.vite/
+
+# Root Debug / Test Images & Scratch Files
+clean_*
+orig_*
+test_*
+user_*
+dancer_*
+floor_crop.jpg
+media_crop.jpg
+scratch_*.py
+auto_shutdown_on_complete.py
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.log
+.env
