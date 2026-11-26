@@ -1083,3 +1083,14 @@ o_audio_{unique_job_id}.mp4).
   * **`.gitignore`:** Loại bỏ hoàn toàn tệp tạm, cache video/ảnh (`temp_cache/`, `outputs/`, `downloads/`, `node_modules/`, `*.pt`, `*.mp4`...).
   * **`Dockerfile`:** Multi-stage build (Node 20 + Python 3.11 + FFmpeg trên cổng `7860`) tương thích trực tiếp với **Hugging Face Spaces Free** hoặc bất kỳ hạ tầng Docker/Cloud VPS nào.
   * **`requirements.txt` & `README.md`:** Đầy đủ danh sách thư viện chuẩn và hướng dẫn cài đặt 3 bước cho Windows/macOS/Linux.
+
+
+---
+
+### 11.33. Tích Hợp Cơ Chế Hybrid Local GPU Auto-Detect (Cloud 24/7 + GPU Máy Khách)
+* **1. Kiến Trúc Tách Lớp Thông Minh:**
+  * **Tải Video / Âm Thanh Đa Nền Tảng (24/7):** Chạy nhẹ nhàng trên Cloud Server miễn phí (Hugging Face Spaces Docker).
+  * **Xóa Watermark AI (Sử dụng GPU máy truy cập):**
+    * Bổ sung CORS Middleware (`allow_origins=["*"]`) và API kiểm tra phần cứng `GET /api/health` trả về trạng thái `cuda` và tên GPU (`gpu_name`) trong `app.py`.
+    * Trong `NativeStudio.jsx` và `BrushCanvas.jsx`: Khi người dùng mở website từ tên miền Cloud, giao diện tự động dò cổng `http://127.0.0.1:7860/api/health` trên chính máy đang truy cập.
+    * Nếu phát hiện Local Engine đang chạy trên máy khách, Studio **tự động chuyển toàn bộ luồng upload, nhận diện và xóa watermark AI sang chạy trực tiếp trên GPU của máy khách** (hiển thị huy hiệu xanh lá `⚡ Đang dùng GPU máy bạn: ...`), không tốn băng thông hay GPU của server Cloud.

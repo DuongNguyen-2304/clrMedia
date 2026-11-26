@@ -864,6 +864,26 @@ ASSETS_DIR = os.path.join(DIST_DIR, "assets")
 
 app = FastAPI(title="ClearMedia.AI - All-in-One Platform")
 
+from fastapi.middleware.cors import CORSMiddleware
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+@app.get("/api/health")
+async def api_health():
+    import torch
+    has_cuda = torch.cuda.is_available()
+    gpu_name = torch.cuda.get_device_name(0) if has_cuda else "CPU Mode"
+    return {
+        "status": "ok",
+        "cuda": has_cuda,
+        "gpu_name": gpu_name
+    }
+
 # Đè favicon để xóa sạch logo mã nguồn mở Gradio/OpenSource
 @app.get("/favicon.ico")
 @app.get("/app/favicon.ico")

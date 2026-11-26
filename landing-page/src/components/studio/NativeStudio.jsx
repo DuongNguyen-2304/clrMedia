@@ -58,6 +58,37 @@ export default function NativeStudio({ initialVideoUrl, onBackToHome }) {
   const videoInputRef = useRef(null);
   const imageInputRef = useRef(null);
 
+  // Hybrid GPU Auto-Detect: Tự động kết nối GPU máy cá nhân (127.0.0.1:7860) nếu người dùng mở web từ Cloud 24/7
+  const [studioBaseUrl, setStudioBaseUrl] = useState('');
+  const [gpuStatus, setGpuStatus] = useState({ checked: false, isLocal: false, cuda: false, gpuName: '' });
+
+  const toStudioUrl = (u) => (!u || u.startsWith('http') || u.startsWith('data:')) ? u : `${studioBaseUrl}${u}`;
+
+  const checkLocalGpu = async () => {
+    const isLocalHost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 1500);
+      const target = isLocalHost ? '/api/health' : 'http://127.0.0.1:7860/api/health';
+      const res = await fetch(target, { signal: controller.signal });
+      clearTimeout(timer);
+      const data = await res.json();
+      if (data.status === 'ok') {
+        setStudioBaseUrl(isLocalHost ? '' : 'http://127.0.0.1:7860');
+        setGpuStatus({ checked: true, isLocal: true, cuda: data.cuda, gpuName: data.gpu_name || 'Local Engine' });
+        return;
+      }
+    } catch (e) {
+      // Local engine chưa chạy trên máy khách
+    }
+    setStudioBaseUrl('');
+    setGpuStatus({ checked: true, isLocal: false, cuda: false, gpuName: 'Cloud Server' });
+  };
+
+  useEffect(() => {
+    checkLocalGpu();
+  }, []);
+
   // Bộ xử lý thống nhất: Nhận diện và tải tệp (Hỗ trợ kéo thả cả Video và Hình Ảnh)
   const handleUploadFile = async (file) => {
     if (!file) return;
@@ -81,7 +112,7 @@ export default function NativeStudio({ initialVideoUrl, onBackToHome }) {
       formData.append('file', file);
 
       try {
-        const res = await fetch('/api/studio/upload', {
+        const res = await fetch(`${studioBaseUrl}/api/studio/upload`, {
           method: 'POST',
           body: formData
         });
@@ -114,7 +145,7 @@ export default function NativeStudio({ initialVideoUrl, onBackToHome }) {
       formData.append('file', file);
 
       try {
-        const res = await fetch('/api/studio/upload', {
+        const res = await fetch(`${studioBaseUrl}/api/studio/upload`, {
           method: 'POST',
           body: formData
         });
@@ -185,7 +216,7 @@ export default function NativeStudio({ initialVideoUrl, onBackToHome }) {
     setVideoError(null);
 
     try {
-      const res = await fetch('/api/studio/process-video', {
+      const res = await fetch(`${studioBaseUrl}/api/studio/process-video`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -208,7 +239,7 @@ export default function NativeStudio({ initialVideoUrl, onBackToHome }) {
       const jobId = data.job_id;
       const pollInterval = setInterval(async () => {
         try {
-          const statusRes = await fetch(`/api/studio/job-status/${jobId}`);
+          const statusRes = await fetch(`${studioBaseUrl}/api/studio/job-status/${jobId}`);
           const statusData = await statusRes.json();
 
           if (statusData.status === 'processing') {
@@ -263,7 +294,7 @@ export default function NativeStudio({ initialVideoUrl, onBackToHome }) {
     setImageError(null);
 
     try {
-      const res = await fetch('/api/studio/process-image', {
+      const res = await fetch(`${studioBaseUrl}/api/studio/process-image`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -300,6 +331,32 @@ export default function NativeStudio({ initialVideoUrl, onBackToHome }) {
           <p className="text-xs sm:text-sm text-slate-400 max-w-xl mx-auto">
             Dùng cọ vẽ thủ công khoanh vùng logo/watermark cần xóa. Mạng nơ-ron LaMA tự động tái tạo vân vải, da người và hậu cảnh siêu chân thực.
           </p>
+
+          {/* Hybrid GPU Engine Status Bar */}
+          {gpuStatus.checked && (
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              {gpuStatus.isLocal ? (
+                <div className="inline-flex items-center space-x-2 px-3.5 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-semibold shadow-sm">
+                  <Cpu className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>
+                    {gpuStatus.cuda
+                      ? `⚡ Đang dùng GPU máy bạn: ${gpuStatus.gpuName}`
+                      : '💻 Đang chạy Local Engine trên máy bạn (127.0.0.1:7860)'}
+                  </span>
+                </div>
+              ) : (
+                <div className="inline-flex flex-wrap items-center justify-center gap-2 px-3.5 py-1.5 rounded-2xl bg-slate-900/90 border border-indigo-500/30 text-slate-300 text-xs">
+                  <span>☁️ Đang dùng Cloud Server • Để dùng <strong>GPU máy bạn</strong> xóa video siêu tốc, chạy <code className="px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300">python app.py</code> trên máy rồi bấm:</span>
+                  <button
+                    onClick={checkLocalGpu}
+                    className="px-2.5 py-1 rounded-lg bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-500/40 text-indigo-200 font-bold transition-all cursor-pointer"
+                  >
+                    Kết nối GPU máy tôi
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Toast thông báo chuyển chế độ thông minh */}
           {autoSwitchNotice && (
@@ -458,7 +515,8 @@ export default function NativeStudio({ initialVideoUrl, onBackToHome }) {
                   {/* Canvas cọ vẽ trên frame đầu tiên của Video */}
                   <BrushCanvas
                     fileId={videoUploadedInfo?.file_id}
-                    imageUrl={videoUploadedInfo.thumb_url || videoUploadedInfo.url}
+                    apiBaseUrl={studioBaseUrl}
+                    imageUrl={toStudioUrl(videoUploadedInfo.thumb_url || videoUploadedInfo.url)}
                     mediaWidth={videoUploadedInfo.width}
                     mediaHeight={videoUploadedInfo.height}
                     onMaskChange={setVideoCustomMask}
@@ -691,7 +749,7 @@ export default function NativeStudio({ initialVideoUrl, onBackToHome }) {
 
                 <div className="rounded-2xl overflow-hidden bg-black/90 border border-slate-800 shadow-xl aspect-video max-h-[500px] flex items-center justify-center">
                   <video
-                    src={videoResult.download_url}
+                    src={toStudioUrl(videoResult.download_url)}
                     controls
                     playsInline
                     className="w-full h-full object-contain"
@@ -717,7 +775,7 @@ export default function NativeStudio({ initialVideoUrl, onBackToHome }) {
                       <span>Thực Hiện Lại / Tô Thêm</span>
                     </button>
                     <a
-                      href={videoResult.download_url}
+                      href={toStudioUrl(videoResult.download_url)}
                       download={videoResult.filename}
                       className="px-6 py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-extrabold text-xs sm:text-sm flex items-center space-x-2 shadow-lg shadow-emerald-500/20 transition-all cursor-pointer"
                     >
@@ -851,7 +909,8 @@ export default function NativeStudio({ initialVideoUrl, onBackToHome }) {
                   {/* Canvas cọ vẽ trên ảnh */}
                   <BrushCanvas
                     fileId={imageUploadedInfo?.file_id}
-                    imageUrl={imageUploadedInfo.url}
+                    apiBaseUrl={studioBaseUrl}
+                    imageUrl={toStudioUrl(imageUploadedInfo.url)}
                     mediaWidth={imageUploadedInfo.width}
                     mediaHeight={imageUploadedInfo.height}
                     onMaskChange={setImageCustomMask}
@@ -925,7 +984,7 @@ export default function NativeStudio({ initialVideoUrl, onBackToHome }) {
 
                 <div className="rounded-2xl overflow-hidden bg-black/90 border border-slate-800 shadow-xl max-h-[600px] flex items-center justify-center p-2">
                   <img
-                    src={imageResult.output_url}
+                    src={toStudioUrl(imageResult.output_url)}
                     alt="Kết quả ảnh đã xóa sạch logo"
                     className="max-w-full max-h-[550px] object-contain rounded-xl select-none"
                   />
@@ -946,7 +1005,7 @@ export default function NativeStudio({ initialVideoUrl, onBackToHome }) {
                       <span>Thực Hiện Lại / Tô Thêm</span>
                     </button>
                     <a
-                      href={imageResult.output_url}
+                      href={toStudioUrl(imageResult.output_url)}
                       download={imageResult.filename}
                       className="px-6 py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-extrabold text-xs sm:text-sm flex items-center space-x-2 shadow-lg shadow-emerald-500/20 transition-all cursor-pointer"
                     >

@@ -28,6 +28,7 @@ export default function BrushCanvas({
   mediaHeight = 720,
   onMaskChange,
   fileId = null,
+  apiBaseUrl = '',
   initialBrushSize = 28
 }) {
   const canvasRef = useRef(null);
@@ -276,7 +277,7 @@ export default function BrushCanvas({
     setDetectNotice('⚡ Đang quét & nhận diện watermark bên trong vùng ô chọn...');
 
     try {
-      const res = await fetch('/api/studio/detect-in-box', {
+      const res = await fetch(`${apiBaseUrl}/api/studio/detect-in-box`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
