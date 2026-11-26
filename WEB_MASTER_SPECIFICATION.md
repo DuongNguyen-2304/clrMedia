@@ -1072,3 +1072,14 @@ o_audio_{unique_job_id}.mp4).
 * **3. Trạng Thái Vận Hành Trực Tuyến:**
   * Backend daemon và Cloudflare Tunnel đang hoạt động ổn định:
     * **Link Trực Tuyến Đang Hoạt Động:** https://bloomberg-follows-radius-discovery.trycloudflare.com/#studio
+
+
+---
+
+### 11.32. Đóng Gói & Phát Hành Mã Nguồn Lên GitHub (Sẵn Sàng Cho Mọi Máy & Cloud Docker)
+* **1. Repository Chính Thức:**
+  * Đã đẩy toàn bộ mã nguồn sạch lên nhánh `main` tại: `https://github.com/duongng885623-jpg/Download-and-remove-water-mark`
+* **2. Chuẩn Hóa Tài Nguyên Đóng Gói:**
+  * **`.gitignore`:** Loại bỏ hoàn toàn tệp tạm, cache video/ảnh (`temp_cache/`, `outputs/`, `downloads/`, `node_modules/`, `*.pt`, `*.mp4`...).
+  * **`Dockerfile`:** Multi-stage build (Node 20 + Python 3.11 + FFmpeg trên cổng `7860`) tương thích trực tiếp với **Hugging Face Spaces Free** hoặc bất kỳ hạ tầng Docker/Cloud VPS nào.
+  * **`requirements.txt` & `README.md`:** Đầy đủ danh sách thư viện chuẩn và hướng dẫn cài đặt 3 bước cho Windows/macOS/Linux.

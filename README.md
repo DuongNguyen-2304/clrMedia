@@ -28,8 +28,8 @@ pinned: false
 ### Các bước chạy nhanh
 ```bash
 # 1. Clone repository
-git clone <YOUR_GITHUB_REPO_URL>
-cd watermark-remover-4k
+git clone https://github.com/duongng885623-jpg/Download-and-remove-water-mark.git
+cd Download-and-remove-water-mark
 
 # 2. Cài đặt thư viện Python
 pip install -r requirements.txt
