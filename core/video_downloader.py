@@ -1,5 +1,6 @@
 import os
 import re
+import time
 import subprocess
 import yt_dlp
 
@@ -199,6 +200,7 @@ def download_online_video(url: str, output_dir: str = "downloads", progress_call
         'no_warnings': True,
         'retries': 3,
         'windowsfilenames': True,
+        'restrictfilenames': True,
         'http_headers': {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
             'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
@@ -252,6 +254,23 @@ def download_online_video(url: str, output_dir: str = "downloads", progress_call
             # Chuẩn hóa toàn diện video & audio: Tương thích 100% Apple iOS (iPhone/iPad), Safari, Android, Windows
             filepath = normalize_media_for_compatibility(filepath)
 
+            # Đảm bảo tên tệp 100% an toàn cho URL (loại bỏ triệt để #, ?, %, &, dấu cách, emoji gây lỗi .mp4.json trên iOS Safari)
+            from urllib.parse import quote
+            base_dir = os.path.dirname(filepath)
+            raw_name = os.path.basename(filepath)
+            name_stem, name_ext = os.path.splitext(raw_name)
+            safe_stem = re.sub(r'[^a-zA-Z0-9._-]+', '_', name_stem).strip('._-') or f"media_{int(time.time())}"
+            safe_name = f"{safe_stem}{name_ext.lower()}"
+            safe_path = os.path.join(base_dir, safe_name)
+            if safe_path != filepath:
+                try:
+                    if os.path.exists(safe_path):
+                        os.remove(safe_path)
+                    os.rename(filepath, safe_path)
+                    filepath = safe_path
+                except Exception:
+                    pass
+
             title = info.get('title', 'Video')
             is_audio_only = filepath.lower().endswith(('.mp3', '.m4a', '.opus', '.wav', '.flac', '.ogg', '.aac', '.weba'))
             
@@ -290,9 +309,9 @@ def download_online_video(url: str, output_dir: str = "downloads", progress_call
                 "platform": platform,
                 "resolution": resolution,
                 "duration": f"{int(duration // 60)}:{int(duration % 60):02d}" if duration else "N/A",
-                "thumbnail_url": f"/downloads/{thumb_filename}" if os.path.exists(thumb_path) else thumbnail,
-                "download_url": f"/downloads/{os.path.basename(filepath)}",
-                "audio_url": f"/downloads/{audio_filename}" if audio_path and os.path.exists(audio_path) else None
+                "thumbnail_url": f"/downloads/{quote(thumb_filename)}" if os.path.exists(thumb_path) else thumbnail,
+                "download_url": f"/downloads/{quote(os.path.basename(filepath))}",
+                "audio_url": f"/downloads/{quote(audio_filename)}" if audio_path and os.path.exists(audio_path) else None
             }
     except Exception as e:
         clean_msg = sanitize_downloader_error(e, url)

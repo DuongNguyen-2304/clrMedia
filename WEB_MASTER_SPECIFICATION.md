@@ -1071,7 +1071,7 @@ o_audio_{unique_job_id}.mp4).
   * Dọn dẹp toàn bộ các tệp video thử nghiệm tạm trong `outputs/`.
 * **3. Trạng Thái Vận Hành Trực Tuyến:**
   * Backend daemon và Cloudflare Tunnel đang hoạt động ổn định:
-    * **Link Trực Tuyến Đang Hoạt Động:** https://bloomberg-follows-radius-discovery.trycloudflare.com/#studio
+    * **Link Trực Tuyến Đang Hoạt Động:** https://kitchen-violation-carried-les.trycloudflare.com/#studio
 
 
 ---
@@ -1094,3 +1094,15 @@ o_audio_{unique_job_id}.mp4).
     * Bổ sung CORS Middleware (`allow_origins=["*"]`) và API kiểm tra phần cứng `GET /api/health` trả về trạng thái `cuda` và tên GPU (`gpu_name`) trong `app.py`.
     * Trong `NativeStudio.jsx` và `BrushCanvas.jsx`: Khi người dùng mở website từ tên miền Cloud, giao diện tự động dò cổng `http://127.0.0.1:7860/api/health` trên chính máy đang truy cập.
     * Nếu phát hiện Local Engine đang chạy trên máy khách, Studio **tự động chuyển toàn bộ luồng upload, nhận diện và xóa watermark AI sang chạy trực tiếp trên GPU của máy khách** (hiển thị huy hiệu xanh lá `⚡ Đang dùng GPU máy bạn: ...`), không tốn băng thông hay GPU của server Cloud.
+
+
+---
+
+### 11.34. Sửa Lỗi Tải File `.mp4.json` Trên iPhone Safari (URL Fragment `#` Sanitization)
+* **1. Nguyên Nhân Gốc Rễ:**
+  * Khi tiêu đề video TikTok/Facebook chứa hashtag `#` (ví dụ: `... #capc_7712820413868346632.mp4`), trình duyệt iPhone Safari coi dấu `#` là bắt đầu của URL fragment và cắt bỏ toàn bộ phần `.mp4` phía sau trước khi gửi request lên server.
+  * Server FastAPI nhận được đường dẫn thiếu đuôi file nên trả về lỗi `404 Not Found` dưới dạng `application/json`, khiến iPhone Safari tự động gắn đuôi `.mp4.json` và hiển thị dấu chấm hỏi `[?]` ở ảnh thu nhỏ.
+* **2. Giải Pháp Khắc Phục (`core/video_downloader.py`):**
+  * Kích hoạt `'restrictfilenames': True` trong `yt_dlp` để loại bỏ các ký tự đặc biệt ngay khi tải.
+  * Bổ sung bước chuẩn hóa tên tệp an toàn tuyệt đối cho URL (`re.sub(r'[^a-zA-Z0-9._-]+', '_', ...)`), xóa sạch hoàn toàn `#`, `?`, `%`, `&`, khoảng trắng và emoji trước khi sinh `thumbnail_url`, `download_url`, `audio_url`.
+  * Áp dụng `urllib.parse.quote(...)` khi trả về đường dẫn tải xuống cho trình duyệt, đảm bảo 100% iPhone Safari nhận đúng định dạng `video/mp4`, hiện ảnh thumbnail chuẩn và tải về tệp `.mp4` sạch sẽ.
