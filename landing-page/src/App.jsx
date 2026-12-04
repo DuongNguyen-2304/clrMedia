@@ -33,6 +33,7 @@ import {
   Clipboard,
   Check,
   Radio,
+  Cpu,
   Share2,
   CheckCheck
 } from 'lucide-react';
@@ -70,6 +71,43 @@ export default function App() {
   const [isBatchDownloading, setIsBatchDownloading] = useState(false);
   const [batchResult, setBatchResult] = useState(null);
   const [batchError, setBatchError] = useState(null);
+
+  // Hybrid Local GPU State (dùng chung cho thanh điều hướng trên cùng & Studio)
+  const [studioBaseUrl, setStudioBaseUrl] = useState('');
+  const [gpuStatus, setGpuStatus] = useState({ checked: false, isLocal: false, cuda: false, gpuName: '' });
+  const [isCheckingGpu, setIsCheckingGpu] = useState(false);
+
+  const checkLocalGpu = async (showAlertOnFail = false) => {
+    setIsCheckingGpu(true);
+    const isLocalHost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 1500);
+      const target = isLocalHost ? '/api/health' : 'http://127.0.0.1:7860/api/health';
+      const res = await fetch(target, { signal: controller.signal });
+      clearTimeout(timer);
+      const data = await res.json();
+      if (data.status === 'ok') {
+        setStudioBaseUrl(isLocalHost ? '' : 'http://127.0.0.1:7860');
+        setGpuStatus({ checked: true, isLocal: true, cuda: data.cuda, gpuName: data.gpu_name || 'Local Engine' });
+        setIsCheckingGpu(false);
+        return true;
+      }
+    } catch (e) {
+      // Local engine chưa chạy trên máy khách
+    }
+    setStudioBaseUrl('');
+    setGpuStatus({ checked: true, isLocal: false, cuda: false, gpuName: 'Cloud Server' });
+    setIsCheckingGpu(false);
+    if (showAlertOnFail) {
+      alert('Chưa tìm thấy GPU Engine trên máy tính này.\n\nĐể dùng GPU của chính máy bạn xóa watermark siêu tốc, hãy chạy file run.bat (hoặc python app.py) trên máy tính rồi bấm lại nút "Kết Nối GPU"!');
+    }
+    return false;
+  };
+
+  useEffect(() => {
+    checkLocalGpu(false);
+  }, []);
 
   // Cuộn lên đầu trang khi chuyển tuyến đường
   useEffect(() => {
@@ -341,6 +379,25 @@ export default function App() {
             </div>
 
             <button
+              onClick={() => checkLocalGpu(true)}
+              disabled={isCheckingGpu}
+              title={gpuStatus.isLocal ? `Đang kết nối: ${gpuStatus.gpuName}` : 'Kết nối GPU trên máy tính của bạn (Local Engine 127.0.0.1:7860)'}
+              className={`inline-flex items-center space-x-1.5 px-2.5 sm:px-3.5 py-2 rounded-xl font-bold text-[11px] sm:text-xs transition-all cursor-pointer border shrink-0 ${
+                gpuStatus.isLocal
+                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25 shadow-sm shadow-emerald-500/10'
+                  : 'bg-slate-900/90 border-indigo-500/40 text-indigo-300 hover:bg-indigo-600/20 hover:text-white'
+              }`}
+            >
+              <Cpu className={`w-3.5 h-3.5 ${isCheckingGpu ? 'animate-spin' : gpuStatus.isLocal ? 'text-emerald-400' : 'text-indigo-400'}`} />
+              <span className="hidden md:inline">
+                {isCheckingGpu ? 'Đang dò...' : gpuStatus.isLocal ? 'Đã kết nối GPU' : 'Kết Nối GPU'}
+              </span>
+              <span className="md:hidden">
+                {gpuStatus.isLocal ? 'GPU OK' : 'GPU'}
+              </span>
+            </button>
+
+            <button
               onClick={openStudio}
               className="hidden sm:inline-flex px-5 py-2.5 rounded-xl font-bold text-xs bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 text-white shadow-lg shadow-indigo-600/30 transition-all hover:scale-105 active:scale-95 items-center space-x-2"
             >
@@ -365,7 +422,12 @@ export default function App() {
           element={
             activeView === 'studio' ? (
               /* GIAO DIỆN CHẾ ĐỘ 1: STUDIO XỬ LÝ NATIVE REACT SIÊU ĐẸP, 100% MOBILE & KHÔNG IFRAME */
-              <NativeStudio onBackToHome={openHome} />
+              <NativeStudio
+                onBackToHome={openHome}
+                externalStudioBaseUrl={studioBaseUrl}
+                externalGpuStatus={gpuStatus}
+                onCheckLocalGpu={() => checkLocalGpu(true)}
+              />
             ) : (
               /* GIAO DIỆN CHẾ ĐỘ 2: TRANG CHỦ CHUẨN GOOGLE ADSENSE, SEO & UI/UX PRO MAX */
               <main className="flex-1">

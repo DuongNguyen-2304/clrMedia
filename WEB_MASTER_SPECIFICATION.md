@@ -1071,7 +1071,7 @@ o_audio_{unique_job_id}.mp4).
   * Dọn dẹp toàn bộ các tệp video thử nghiệm tạm trong `outputs/`.
 * **3. Trạng Thái Vận Hành Trực Tuyến:**
   * Backend daemon và Cloudflare Tunnel đang hoạt động ổn định:
-    * **Link Trực Tuyến Đang Hoạt Động:** https://kitchen-violation-carried-les.trycloudflare.com/#studio
+    * **Link Trực Tuyến Đang Hoạt Động:** https://warren-austin-professionals-miller.trycloudflare.com/#studio
 
 
 ---
@@ -1106,3 +1106,13 @@ o_audio_{unique_job_id}.mp4).
   * Kích hoạt `'restrictfilenames': True` trong `yt_dlp` để loại bỏ các ký tự đặc biệt ngay khi tải.
   * Bổ sung bước chuẩn hóa tên tệp an toàn tuyệt đối cho URL (`re.sub(r'[^a-zA-Z0-9._-]+', '_', ...)`), xóa sạch hoàn toàn `#`, `?`, `%`, `&`, khoảng trắng và emoji trước khi sinh `thumbnail_url`, `download_url`, `audio_url`.
   * Áp dụng `urllib.parse.quote(...)` khi trả về đường dẫn tải xuống cho trình duyệt, đảm bảo 100% iPhone Safari nhận đúng định dạng `video/mp4`, hiện ảnh thumbnail chuẩn và tải về tệp `.mp4` sạch sẽ.
+
+
+---
+
+### 11.35. Tích Hợp Nút "Kết Nối GPU" Trực Tiếp Trên Thanh Điều Hướng Trên Cùng
+* **1. Nâng Cấp Giao Diện (`landing-page/src/App.jsx`, `NativeStudio.jsx`):**
+  * Bổ sung nút **`Kết Nối GPU`** / **`Đã kết nối GPU`** ngay trên thanh điều hướng trên cùng (góc phải, cạnh nút `Studio AI` và `Vào Studio Ngay`), hiển thị gọn gàng trên cả Desktop và Mobile.
+  * Đồng bộ trạng thái kết nối GPU máy cá nhân (`127.0.0.1:7860/api/health`) giữa thanh trên cùng và `NativeStudio.jsx`, tự động kích hoạt luồng xử lý GPU cục bộ khi có sẵn hoặc hiển thị hướng dẫn chạy `run.bat` nếu chưa bật.
+* **2. Triển Khai Tự Động Lên Render.com:**
+  * Đẩy bản cập nhật lên GitLab (`duong-group8535349/clrmedia.stu`), tự động kích hoạt Render.com rebuild lên `https://clrmedia-stu.onrender.com`.

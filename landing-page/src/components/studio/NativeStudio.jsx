@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import BrushCanvas from './BrushCanvas';
 
-export default function NativeStudio({ initialVideoUrl, onBackToHome }) {
+export default function NativeStudio({ initialVideoUrl, onBackToHome, externalStudioBaseUrl, externalGpuStatus, onCheckLocalGpu }) {
   const [studioTab, setStudioTab] = useState('video'); // 'video' | 'image'
 
   // Video State
@@ -86,8 +86,13 @@ export default function NativeStudio({ initialVideoUrl, onBackToHome }) {
   };
 
   useEffect(() => {
-    checkLocalGpu();
-  }, []);
+    if (externalGpuStatus) {
+      setStudioBaseUrl(externalStudioBaseUrl || '');
+      setGpuStatus(externalGpuStatus);
+    } else {
+      checkLocalGpu();
+    }
+  }, [externalStudioBaseUrl, externalGpuStatus]);
 
   // Bộ xử lý thống nhất: Nhận diện và tải tệp (Hỗ trợ kéo thả cả Video và Hình Ảnh)
   const handleUploadFile = async (file) => {
