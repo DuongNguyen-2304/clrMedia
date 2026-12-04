@@ -1087,6 +1087,7 @@ class VideoProcessRequest(BaseModel):
     curvature: float = 2.2
     padding_px: int = 4
     custom_mask_base64: Optional[str] = None
+    do_upscale_4k: bool = False
     frame_stride: int = 1
 
 class ImageProcessRequest(BaseModel):
@@ -1099,6 +1100,7 @@ class ImageProcessRequest(BaseModel):
     curvature: float = 2.2
     padding_px: int = 4
     custom_mask_base64: Optional[str] = None
+    do_upscale_4k: bool = False
 
 @app.post("/api/studio/upload")
 async def api_studio_upload(file: UploadFile = File(...)):
@@ -1450,6 +1452,10 @@ async def api_studio_process_image(req: ImageProcessRequest):
 
         result_bgr = inpaint_image(img_bgr, mask, method=method_code)
 
+        if req.do_upscale_4k:
+            result_bgr = upscaler.upscale_to_4k(result_bgr, target_4k=True)
+            h, w = result_bgr.shape[:2]
+
         run_id = uuid.uuid4().hex[:8]
         out_name = f"clean_{req.file_id}_{run_id}.png"
         out_path = os.path.join(OUTPUT_DIR, out_name)
@@ -1462,7 +1468,8 @@ async def api_studio_process_image(req: ImageProcessRequest):
             "output_url": f"/outputs/{out_name}?t={timestamp}",
             "filename": out_name,
             "width": w,
-            "height": h
+            "height": h,
+            "upscaled": req.do_upscale_4k
         }
     except Exception as e:
         return {"success": False, "error": f"Lỗi xử lý ảnh: {str(e)}"}

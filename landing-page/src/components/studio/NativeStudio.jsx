@@ -47,6 +47,7 @@ export default function NativeStudio({ initialVideoUrl, onBackToHome, externalSt
   const [imageUploadedInfo, setImageUploadedInfo] = useState(null);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [imageCustomMask, setImageCustomMask] = useState(null);
+  const [doImageUpscale4k, setDoImageUpscale4k] = useState(false);
   const [isProcessingImage, setIsProcessingImage] = useState(false);
   const [imageResult, setImageResult] = useState(null);
   const [imageError, setImageError] = useState(null);
@@ -304,7 +305,8 @@ export default function NativeStudio({ initialVideoUrl, onBackToHome, externalSt
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           file_id: imageUploadedInfo.file_id,
-          custom_mask_base64: imageCustomMask
+          custom_mask_base64: imageCustomMask,
+          do_upscale_4k: doImageUpscale4k
         })
       });
       const data = await res.json();
@@ -317,6 +319,30 @@ export default function NativeStudio({ initialVideoUrl, onBackToHome, externalSt
       setImageError('Lỗi kết nối máy chủ khi xử lý ảnh.');
     } finally {
       setIsProcessingImage(false);
+    }
+  };
+
+  const handleDownloadFile = async (url, filename) => {
+    try {
+      const response = await fetch(url);
+      const blob = await response.blob();
+      const blobUrl = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.style.display = 'none';
+      a.href = blobUrl;
+      a.download = filename || 'clearmedia_output.png';
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(blobUrl);
+      document.body.removeChild(a);
+    } catch (err) {
+      // Fallback if blob fetch fails
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename || 'clearmedia_output.png';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
     }
   };
 
@@ -953,6 +979,27 @@ export default function NativeStudio({ initialVideoUrl, onBackToHome, externalSt
                   </div>
                 )}
 
+                {/* TÙY CHỌN NÂNG CẤP ĐỘ PHÂN GIẢI ẢNH */}
+                <label className={`flex items-start space-x-3 p-4 rounded-2xl border cursor-pointer transition-all ${
+                  doImageUpscale4k ? 'bg-pink-500/15 border-pink-500/50 text-white' : 'bg-slate-950/50 border-slate-800 text-slate-300 hover:border-slate-700'
+                }`}>
+                  <input
+                    type="checkbox"
+                    checked={doImageUpscale4k}
+                    onChange={(e) => setDoImageUpscale4k(e.target.checked)}
+                    className="mt-1 w-4 h-4 rounded accent-pink-500"
+                  />
+                  <div>
+                    <div className="text-sm font-bold flex items-center space-x-1.5">
+                      <Maximize className="w-4 h-4 text-pink-400" />
+                      <span>Tăng Độ Phân Giải Ảnh Lên 4K UHD (Siêu Nét)</span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Phóng đại &amp; làm sắc nét ảnh bằng AI, giữ nguyên tỷ lệ khung hình gốc.
+                    </p>
+                  </div>
+                </label>
+
                 {/* NÚT HÀNH ĐỘNG XỬ LÝ ẢNH */}
                 <button
                   onClick={handleStartProcessImage}
@@ -983,7 +1030,7 @@ export default function NativeStudio({ initialVideoUrl, onBackToHome, externalSt
                     <span>Đã Xóa Sạch Logo Khỏi Ảnh Bằng AI LaMA Thành Công!</span>
                   </div>
                   <span className="px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[11px] font-semibold">
-                    Độ phân giải gốc 100%
+                    {imageResult.upscaled ? 'Đã nâng cấp 4K UHD' : 'Độ phân giải gốc 100%'}
                   </span>
                 </div>
 
@@ -1009,14 +1056,14 @@ export default function NativeStudio({ initialVideoUrl, onBackToHome, externalSt
                       <RotateCcw className="w-3.5 h-3.5 text-pink-400" />
                       <span>Thực Hiện Lại / Tô Thêm</span>
                     </button>
-                    <a
-                      href={toStudioUrl(imageResult.output_url)}
-                      download={imageResult.filename}
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadFile(toStudioUrl(imageResult.output_url), imageResult.filename)}
                       className="px-6 py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-extrabold text-xs sm:text-sm flex items-center space-x-2 shadow-lg shadow-emerald-500/20 transition-all cursor-pointer"
                     >
                       <Download className="w-4 h-4" />
                       <span>Tải Ảnh Sạch Logo Về Máy</span>
-                    </a>
+                    </button>
                     <button
                       onClick={handleResetImage}
                       className="px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold transition-all cursor-pointer"
