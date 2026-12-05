@@ -229,14 +229,20 @@ export default function App() {
     setDownloadResult(null);
     setIsDownloading(true);
 
+    const apiBaseUrl = studioBaseUrl || (window.location.hostname.endsWith('github.io') ? 'https://clrmedia-stu.onrender.com' : '');
     try {
-      const response = await fetch('/api/download', {
+      const response = await fetch(`${apiBaseUrl}/api/download`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: demoUrl.trim() })
       });
       const data = await response.json();
       if (data.success) {
+        if (apiBaseUrl) {
+          if (data.download_url?.startsWith('/')) data.download_url = `${apiBaseUrl}${data.download_url}`;
+          if (data.audio_url?.startsWith('/')) data.audio_url = `${apiBaseUrl}${data.audio_url}`;
+          if (data.thumbnail_url?.startsWith('/')) data.thumbnail_url = `${apiBaseUrl}${data.thumbnail_url}`;
+        }
         setDownloadResult(data);
       } else {
         setDownloadError(sanitizeClientError(data.error));
@@ -258,14 +264,18 @@ export default function App() {
     setBatchResult(null);
     setIsBatchDownloading(true);
 
+    const apiBaseUrl = studioBaseUrl || (window.location.hostname.endsWith('github.io') ? 'https://clrmedia-stu.onrender.com' : '');
     try {
-      const response = await fetch('/api/batch-download', {
+      const response = await fetch(`${apiBaseUrl}/api/batch-download`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ urls: lines })
       });
       const data = await response.json();
       if (data.success) {
+        if (apiBaseUrl && data.zip_url?.startsWith('/')) {
+          data.zip_url = `${apiBaseUrl}${data.zip_url}`;
+        }
         setBatchResult(data);
       } else {
         setBatchError(sanitizeClientError(data.error));
