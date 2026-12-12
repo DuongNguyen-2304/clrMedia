@@ -340,6 +340,54 @@ def _probe_actual_resolution(filepath: str, info: dict) -> str:
     return "N/A"
 
 
+def _probe_seek_keyframe(video_url: str, target_sec: float, hdr_str: str = ""):
+    """
+    Tìm timestamp chính xác (PTS gốc) của keyframe đầu tiên mà bộ giải mã nhảy tới
+    khi seek đến `target_sec`. Giúp cắt đồng thời cả hình và tiếng tại đúng keyframe đó
+    để start_time=0.000s trên cả 2 luồng và không bị lệch tiếng ~1-2s.
+    """
+    if target_sec <= 0.05:
+        return 0.0
+    try:
+        cmd_ff = ['ffmpeg', '-v', 'error']
+        if hdr_str:
+            cmd_ff.extend(['-headers', hdr_str])
+        cmd_ff.extend([
+            '-ss', str(target_sec), '-copyts', '-i', video_url,
+            '-frames:v', '1', '-c', 'copy', '-f', 'nut', 'pipe:1'
+        ])
+        p_ff = subprocess.run(cmd_ff, capture_output=True, timeout=15)
+        if p_ff.returncode != 0 or not p_ff.stdout:
+            return None
+        p_fp = subprocess.run(
+            ['ffprobe', '-v', 'error', '-show_packets', '-show_entries', 'packet=pts_time',
+             '-of', 'default=noprint_wrappers=1:nokey=1', '-'],
+            input=p_ff.stdout, capture_output=True, timeout=10
+        )
+        lines = [ln.strip() for ln in p_fp.stdout.decode(errors='ignore').splitlines() if ln.strip()]
+        if not lines:
+            return None
+        kf_pts = float(lines[0])
+        if 0.0 <= kf_pts <= (target_sec + 1.0) and (target_sec - kf_pts) <= 15.0:
+            return kf_pts
+    except Exception:
+        pass
+    return None
+
+
+def _resolve_aligned_trim_params(video_url: str, trim_start: float, hdr_str: str = ""):
+    """
+    Trả về `(video_ss, audio_ss, audio_itsoffset)` căn theo keyframe đầu tiên của video:
+    - Video vẫn dùng `-ss trim_start` để bộ giải mã nhảy đúng keyframe `kf_pts` (tránh lỗi B-frame/ctts tụt về keyframe trước).
+    - Audio seek về đúng `kf_pts` và bù `-itsoffset -(trim_start - kf_pts)` để hình và tiếng bắt đầu đồng thời tại 0.000s.
+    """
+    kf_pts = _probe_seek_keyframe(video_url, trim_start, hdr_str) if trim_start > 0.05 else 0.0
+    if kf_pts is not None and kf_pts >= 0.0:
+        offset = trim_start - kf_pts
+        return trim_start, kf_pts, -offset
+    return trim_start, trim_start, 0.0
+
+
 def probe_video_info(url: str) -> dict:
     """
     Phân tích thông tin video và danh sách các độ phân giải có sẵn mà không tải tệp.
@@ -517,8 +565,8 @@ def download_online_video(url: str, output_dir: str = "downloads", progress_call
             info = None
 
             if is_trimmed:
-                # Tự cắt bằng ffmpeg với -avoid_negative_ts make_zero để giữ ĐỒNG BỘ 100% HÌNH/TIẾNG
-                # (tránh lỗi yt-dlp download_ranges ép cả video và audio về start_time=0 gây lệch ~1-2s theo keyframe)
+                # Đồng bộ cắt hình & tiếng tại đúng timestamp keyframe gốc để start_time=0.000s trên cả 2 luồng
+                # (tránh lệch ~1-2s do video lùi về keyframe trước đó trong khi audio lại cắt đúng trim_start)
                 try:
                     info = ydl.extract_info(url, download=False)
                     raw_out = ydl.prepare_filename(info)
@@ -539,22 +587,49 @@ def download_online_video(url: str, output_dir: str = "downloads", progress_call
                         cmd_cut.extend(['-vn', '-c:a', 'libmp3lame', '-b:a', '320k', stem_out + '.mp3'])
                         target_path = stem_out + '.mp3'
                     elif len(req_formats) >= 2:
-                        for rf in req_formats[:2]:
-                            hdr_str = _headers_to_ffmpeg_arg(rf.get('http_headers') or _default_http_headers(platform))
-                            if hdr_str:
-                                cmd_cut.extend(['-headers', hdr_str])
-                            cmd_cut.extend(['-ss', str(trim_start), '-i', rf['url']])
+                        hdr_v = _headers_to_ffmpeg_arg(req_formats[0].get('http_headers') or _default_http_headers(platform))
+                        hdr_a = _headers_to_ffmpeg_arg(req_formats[1].get('http_headers') or _default_http_headers(platform))
+                        v_ss, a_ss, a_offset = _resolve_aligned_trim_params(req_formats[0]['url'], trim_start, hdr_v)
+
+                        if progress_callback:
+                            progress_callback(0.25, f"Đang tải & cắt đồng bộ {platform}...")
+
+                        if hdr_v:
+                            cmd_cut.extend(['-headers', hdr_v])
+                        cmd_cut.extend(['-ss', f"{v_ss:.6f}", '-i', req_formats[0]['url']])
+                        if hdr_a:
+                            cmd_cut.extend(['-headers', hdr_a])
+                        cmd_cut.extend(['-ss', f"{a_ss:.6f}"])
+                        if abs(a_offset) > 0.001:
+                            cmd_cut.extend(['-itsoffset', f"{a_offset:.6f}"])
+                        cmd_cut.extend(['-i', req_formats[1]['url']])
                         if trim_dur is not None:
-                            cmd_cut.extend(['-t', str(trim_dur)])
+                            cmd_cut.extend(['-t', f"{trim_dur:.6f}"])
                         cmd_cut.extend(['-map', '0:v:0', '-map', '1:a:0', '-c', 'copy', '-avoid_negative_ts', 'make_zero', '-movflags', '+faststart', target_path])
                     elif info.get('url'):
                         hdr_str = _headers_to_ffmpeg_arg(info.get('http_headers') or _default_http_headers(platform))
-                        if hdr_str:
-                            cmd_cut.extend(['-headers', hdr_str])
-                        cmd_cut.extend(['-ss', str(trim_start), '-i', info['url']])
-                        if trim_dur is not None:
-                            cmd_cut.extend(['-t', str(trim_dur)])
-                        cmd_cut.extend(['-c', 'copy', '-avoid_negative_ts', 'make_zero', '-movflags', '+faststart', target_path])
+                        v_ss, a_ss, a_offset = _resolve_aligned_trim_params(info['url'], trim_start, hdr_str)
+
+                        if progress_callback:
+                            progress_callback(0.25, f"Đang tải & cắt đồng bộ {platform}...")
+
+                        if abs(a_offset) > 0.02:
+                            if hdr_str:
+                                cmd_cut.extend(['-headers', hdr_str])
+                            cmd_cut.extend(['-ss', f"{v_ss:.6f}", '-i', info['url']])
+                            if hdr_str:
+                                cmd_cut.extend(['-headers', hdr_str])
+                            cmd_cut.extend(['-ss', f"{a_ss:.6f}", '-itsoffset', f"{a_offset:.6f}", '-i', info['url']])
+                            if trim_dur is not None:
+                                cmd_cut.extend(['-t', f"{trim_dur:.6f}"])
+                            cmd_cut.extend(['-map', '0:v:0', '-map', '1:a:0?', '-c', 'copy', '-avoid_negative_ts', 'make_zero', '-movflags', '+faststart', target_path])
+                        else:
+                            if hdr_str:
+                                cmd_cut.extend(['-headers', hdr_str])
+                            cmd_cut.extend(['-ss', f"{v_ss:.6f}", '-i', info['url']])
+                            if trim_dur is not None:
+                                cmd_cut.extend(['-t', f"{trim_dur:.6f}"])
+                            cmd_cut.extend(['-c', 'copy', '-avoid_negative_ts', 'make_zero', '-movflags', '+faststart', target_path])
                     else:
                         cmd_cut = None
 
@@ -615,10 +690,10 @@ def download_online_video(url: str, output_dir: str = "downloads", progress_call
             # Tạo thumbnail cục bộ nếu thumbnail online không có hoặc chặn CORS
             thumb_filename = f"{os.path.splitext(os.path.basename(filepath))[0]}_thumb.jpg"
             thumb_path = os.path.join(output_dir, thumb_filename)
-            if not os.path.exists(thumb_path) and not is_audio_only:
+            if (is_trimmed or not os.path.exists(thumb_path)) and not is_audio_only:
                 try:
                     cmd_thumb = ['ffmpeg', '-y', '-ss', '00:00:01', '-i', filepath, '-vframes', '1', '-q:v', '2', thumb_path]
-                    subprocess.run(cmd_thumb, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5)
+                    subprocess.run(cmd_thumb, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8)
                 except Exception:
                     pass
 
@@ -629,10 +704,10 @@ def download_online_video(url: str, output_dir: str = "downloads", progress_call
             else:
                 audio_filename = f"{os.path.splitext(os.path.basename(filepath))[0]}.mp3"
                 audio_path = os.path.join(output_dir, audio_filename)
-                if not os.path.exists(audio_path):
+                if is_trimmed or not os.path.exists(audio_path):
                     try:
                         cmd_mp3 = ['ffmpeg', '-y', '-i', filepath, '-vn', '-c:a', 'libmp3lame', '-q:a', '2', audio_path]
-                        subprocess.run(cmd_mp3, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8)
+                        subprocess.run(cmd_mp3, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
                     except Exception:
                         audio_path = None
 
