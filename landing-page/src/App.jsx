@@ -71,6 +71,9 @@ export default function App() {
   const [videoInfo, setVideoInfo] = useState(null);
   const [isProbingInfo, setIsProbingInfo] = useState(false);
   const [probeError, setProbeError] = useState(null);
+  const [trimEnabled, setTrimEnabled] = useState(false);
+  const [startTime, setStartTime] = useState('');
+  const [endTime, setEndTime] = useState('');
   const [batchUrls, setBatchUrls] = useState('');
   const [isBatchDownloading, setIsBatchDownloading] = useState(false);
   const [batchResult, setBatchResult] = useState(null);
@@ -276,10 +279,40 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demoUrl, studioBaseUrl]);
 
+  const parseTimeInput = (val) => {
+    const t = String(val || '').trim();
+    if (!t) return null;
+    if (t.includes(':')) {
+      const parts = t.split(':').map(Number);
+      if (parts.some((n) => Number.isNaN(n) || n < 0)) return NaN;
+      if (parts.length === 2) return parts[0] * 60 + parts[1];
+      if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+      return NaN;
+    }
+    const n = Number(t.replace(/s$/i, ''));
+    return Number.isNaN(n) || n < 0 ? NaN : n;
+  };
+
   const handleDirectDownload = async (qualityOverride) => {
     if (!demoUrl.trim()) {
       setDownloadError('Vui lòng dán liên kết video hoặc âm thanh cần tải!');
       return;
+    }
+    let startPayload = null;
+    let endPayload = null;
+    if (trimEnabled) {
+      const sSec = parseTimeInput(startTime);
+      const eSec = parseTimeInput(endTime);
+      if (Number.isNaN(sSec) || Number.isNaN(eSec)) {
+        setDownloadError('Định dạng thời gian không hợp lệ. Vui lòng nhập số giây (vd: 15) hoặc phút:giây (vd: 1:30).');
+        return;
+      }
+      if (sSec !== null && eSec !== null && eSec <= sSec) {
+        setDownloadError('Thời gian kết thúc phải lớn hơn thời gian bắt đầu!');
+        return;
+      }
+      startPayload = startTime.trim() || null;
+      endPayload = endTime.trim() || null;
     }
     const chosenQuality = typeof qualityOverride === 'string' ? qualityOverride : selectedQuality;
     setDownloadError(null);
@@ -291,7 +324,12 @@ export default function App() {
       const response = await fetch(`${apiBaseUrl}/api/download`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: demoUrl.trim(), quality: chosenQuality })
+        body: JSON.stringify({
+          url: demoUrl.trim(),
+          quality: chosenQuality,
+          start_time: startPayload,
+          end_time: endPayload
+        })
       });
       const data = await response.json();
       if (data.success) {
@@ -581,6 +619,9 @@ export default function App() {
                                   setVideoInfo(null);
                                   setProbeError(null);
                                   setSelectedQuality('best');
+                                  setTrimEnabled(false);
+                                  setStartTime('');
+                                  setEndTime('');
                                 }}
                                 className="text-slate-500 hover:text-slate-300 p-1 rounded-md transition-colors mr-1 shrink-0"
                                 title="Xóa nội dung"
@@ -703,6 +744,52 @@ export default function App() {
                                   );
                                 })}
                               </div>
+                            </div>
+
+                            {/* TÙY CHỌN CẮT ĐOẠN TẢI (TỪ GIÂY -> ĐẾN GIÂY) */}
+                            <div className="pt-3 border-t border-slate-800/80 space-y-2.5">
+                              <label className="inline-flex items-center space-x-2 cursor-pointer select-none text-xs font-semibold text-slate-300 hover:text-white">
+                                <input
+                                  type="checkbox"
+                                  checked={trimEnabled}
+                                  onChange={(e) => setTrimEnabled(e.target.checked)}
+                                  className="w-4 h-4 rounded accent-cyan-500 cursor-pointer"
+                                />
+                                <span>✂️ Chỉ tải một đoạn (từ giây... đến giây...)</span>
+                                {videoInfo.duration_seconds > 0 && (
+                                  <span className="text-[10px] font-mono text-slate-500">
+                                    (Tổng: {videoInfo.duration} / {videoInfo.duration_seconds}s)
+                                  </span>
+                                )}
+                              </label>
+
+                              {trimEnabled && (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 animate-fadeIn">
+                                  <div className="flex items-center bg-slate-950/80 border border-slate-700/80 focus-within:border-cyan-500/70 rounded-xl px-3 py-2">
+                                    <span className="text-[11px] text-slate-400 mr-2 shrink-0">Từ:</span>
+                                    <input
+                                      type="text"
+                                      placeholder="0 (hoặc 0:00)"
+                                      value={startTime}
+                                      onChange={(e) => setStartTime(e.target.value)}
+                                      className="w-full bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none font-mono"
+                                    />
+                                  </div>
+                                  <div className="flex items-center bg-slate-950/80 border border-slate-700/80 focus-within:border-cyan-500/70 rounded-xl px-3 py-2">
+                                    <span className="text-[11px] text-slate-400 mr-2 shrink-0">Đến:</span>
+                                    <input
+                                      type="text"
+                                      placeholder={videoInfo.duration_seconds > 0 ? `${videoInfo.duration_seconds} (hoặc ${videoInfo.duration})` : '30 (hoặc 1:30)'}
+                                      value={endTime}
+                                      onChange={(e) => setEndTime(e.target.value)}
+                                      className="w-full bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none font-mono"
+                                    />
+                                  </div>
+                                  <p className="sm:col-span-2 text-[10px] text-slate-500">
+                                    Hỗ trợ nhập số giây (vd: <code className="text-slate-300">15</code>) hoặc phút:giây (vd: <code className="text-slate-300">1:30</code>). Để trống 1 ô sẽ tự tính từ đầu hoặc tới cuối video.
+                                  </p>
+                                </div>
+                              )}
                             </div>
                           </div>
                         )}

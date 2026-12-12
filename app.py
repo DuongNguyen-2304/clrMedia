@@ -931,6 +931,8 @@ STUDIO_JOBS = {}
 class DownloadRequest(BaseModel):
     url: str
     quality: str = "best"
+    start_time: Optional[str] = None
+    end_time: Optional[str] = None
 
 class VideoInfoRequest(BaseModel):
     url: str
@@ -956,7 +958,13 @@ async def api_download_video(req: DownloadRequest):
     if not url or not (url.startswith("http://") or url.startswith("https://")):
         return {"success": False, "error": "Vui lòng nhập đường link video hợp lệ (bắt đầu bằng http:// hoặc https://)."}
     try:
-        res = download_online_video(url, output_dir=DOWNLOAD_DIR, quality=req.quality)
+        res = download_online_video(
+            url,
+            output_dir=DOWNLOAD_DIR,
+            quality=req.quality,
+            start_time=req.start_time,
+            end_time=req.end_time
+        )
         return {
             "success": True,
             "title": res["title"],

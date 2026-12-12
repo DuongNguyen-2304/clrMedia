@@ -176,6 +176,67 @@ def normalize_audio_stream(filepath: str) -> str:
     """Tương thích ngược với các module cũ gọi normalize_audio_stream."""
     return normalize_media_for_compatibility(filepath)
 
+def _parse_time_to_seconds(value) -> float | None:
+    """Chuyển đổi giá trị thời gian (giây, mm:ss hoặc hh:mm:ss) thành số giây (float)."""
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if value >= 0 else None
+    text = str(value).strip()
+    if not text:
+        return None
+    # Hỗ trợ dạng mm:ss hoặc hh:mm:ss
+    if ':' in text:
+        parts = text.split(':')
+        if len(parts) not in (2, 3):
+            raise ValueError(f"Định dạng thời gian không hợp lệ: '{text}'. Hãy nhập số giây (vd: 15) hoặc mm:ss (vd: 1:30).")
+        try:
+            nums = [float(p.strip()) for p in parts]
+        except ValueError:
+            raise ValueError(f"Định dạng thời gian không hợp lệ: '{text}'.")
+        if any(n < 0 for n in nums):
+            raise ValueError("Thời gian không được nhỏ hơn 0.")
+        if len(nums) == 2:
+            return nums[0] * 60 + nums[1]
+        return nums[0] * 3600 + nums[1] * 60 + nums[2]
+    # Hỗ trợ dạng số giây (vd: "15", "15.5", "15s")
+    text_num = text.rstrip('sS').strip()
+    try:
+        sec = float(text_num)
+    except ValueError:
+        raise ValueError(f"Định dạng thời gian không hợp lệ: '{text}'. Hãy nhập số giây (vd: 15) hoặc mm:ss (vd: 1:30).")
+    if sec < 0:
+        raise ValueError("Thời gian không được nhỏ hơn 0.")
+    return sec
+
+
+def _format_range_tag(start_sec: float | None, end_sec: float | None) -> str:
+    """Tạo hậu tố tên tệp an toàn cho đoạn cắt video."""
+    if start_sec is None and end_sec is None:
+        return ""
+    s_part = f"{int(round(start_sec))}s" if start_sec is not None else "0s"
+    e_part = f"{int(round(end_sec))}s" if end_sec is not None else "end"
+    return f"_t{s_part}-{e_part}"
+
+
+def _probe_actual_duration(filepath: str, fallback: float = 0) -> float:
+    """Đọc thời lượng thực tế (giây) của tệp media sau khi tải/cắt."""
+    try:
+        cmd = [
+            'ffprobe', '-v', 'error',
+            '-show_entries', 'format=duration',
+            '-of', 'default=noprint_wrappers=1:nokey=1',
+            filepath
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+        out = res.stdout.strip()
+        if out:
+            return float(out)
+    except Exception:
+        pass
+    return float(fallback or 0)
+
+
 def _format_quality_label(height: int) -> str:
     """Chuyển chiều cao video (px) thành nhãn độ phân giải dễ hiểu."""
     labels = {
@@ -374,6 +435,7 @@ def probe_video_info(url: str) -> dict:
                 'title': info.get('title', 'Video'),
                 'platform': platform,
                 'duration': f"{int(duration // 60)}:{int(duration % 60):02d}" if duration else "N/A",
+                'duration_seconds': int(round(duration)) if duration else 0,
                 'thumbnail_url': info.get('thumbnail'),
                 'max_height': max_height,
                 'max_label': _format_quality_label(max_height) if max_height else ("MP3" if platform == "SoundCloud" else "Gốc"),
@@ -384,10 +446,11 @@ def probe_video_info(url: str) -> dict:
         raise RuntimeError(clean_msg) from None
 
 
-def download_online_video(url: str, output_dir: str = "downloads", progress_callback = None, quality: str = "best") -> dict:
+def download_online_video(url: str, output_dir: str = "downloads", progress_callback = None, quality: str = "best", start_time = None, end_time = None) -> dict:
     """
     Tải video trực tuyến từ YouTube, Facebook, TikTok, Instagram Reels...
     - Hỗ trợ chọn độ phân giải tùy ý lên tới tối đa của video (vd: 2160p 4K, 1440p 2K, 1080p, 720p...).
+    - Hỗ trợ cắt đoạn tải theo khoảng thời gian (start_time -> end_time).
     - Tải luồng video sạch không chứa logo/watermark của nền tảng (đặc biệt là TikTok).
     - Bảo toàn 100% âm thanh giọng nói và nhạc nền gốc.
     """
@@ -396,7 +459,14 @@ def download_online_video(url: str, output_dir: str = "downloads", progress_call
     q_clean = str(quality or "best").strip().lower()
     if q_clean.endswith('p'):
         q_clean = q_clean[:-1]
+
+    start_sec = _parse_time_to_seconds(start_time)
+    end_sec = _parse_time_to_seconds(end_time)
+    if start_sec is not None and end_sec is not None and end_sec <= start_sec:
+        raise ValueError("Thời gian kết thúc phải lớn hơn thời gian bắt đầu!")
+
     q_suffix = f"_{q_clean}p" if q_clean.isdigit() else ("_audio" if q_clean == "audio" else "")
+    r_suffix = _format_range_tag(start_sec, end_sec)
 
     def ydl_hook(d):
         if progress_callback and d.get('status') == 'downloading':
@@ -407,7 +477,7 @@ def download_online_video(url: str, output_dir: str = "downloads", progress_call
                 progress_callback(pct, f"Đang tải {platform}... {int(pct * 100)}%")
 
     ydl_opts = {
-        'outtmpl': os.path.join(output_dir, f'%(title).60s_%(id)s{q_suffix}.%(ext)s'),
+        'outtmpl': os.path.join(output_dir, f'%(title).60s_%(id)s{q_suffix}{r_suffix}.%(ext)s'),
         'merge_output_format': 'mp4',
         'noplaylist': True,
         'progress_hooks': [ydl_hook] if progress_callback else [],
@@ -419,6 +489,14 @@ def download_online_video(url: str, output_dir: str = "downloads", progress_call
         'http_headers': _default_http_headers(platform),
         'format': _build_format_selector(platform, q_clean),
     }
+
+    if start_sec is not None or end_sec is not None:
+        from yt_dlp.utils import download_range_func
+        ydl_opts['download_ranges'] = download_range_func(
+            None,
+            [(start_sec if start_sec is not None else 0.0, end_sec if end_sec is not None else float('inf'))]
+        )
+        ydl_opts['force_keyframes_at_cuts'] = True
 
     if platform in ["TikTok", "Douyin"]:
         ydl_opts['extractor_args'] = {
@@ -464,6 +542,9 @@ def download_online_video(url: str, output_dir: str = "downloads", progress_call
             
             resolution = "Âm thanh MP3 (320kbps)" if is_audio_only else _probe_actual_resolution(filepath, info)
             duration = info.get('duration', 0)
+            if start_sec is not None or end_sec is not None:
+                fallback_dur = ((end_sec if end_sec is not None else duration) - (start_sec or 0)) if duration else 0
+                duration = _probe_actual_duration(filepath, fallback=max(0, fallback_dur))
             thumbnail = info.get('thumbnail')
 
             # Tạo thumbnail cục bộ nếu thumbnail online không có hoặc chặn CORS
