@@ -799,9 +799,16 @@ export default function App() {
 
                         {/* TRẠNG THÁI ĐANG TẢI (PROGRESS CARD) */}
                         {isDownloading && (
-                          <div className="mt-4 p-4 rounded-2xl bg-slate-900/80 border border-indigo-500/30 shadow-xl flex items-center justify-center space-x-3 text-xs text-indigo-300 animate-fadeIn">
-                            <span className="flex h-3 w-3 rounded-full bg-cyan-400 animate-ping" />
-                            <span>Đang trích xuất luồng video sạch trực tiếp từ CDN máy chủ... Vui lòng đợi trong giây lát!</span>
+                          <div className="mt-4 p-4 rounded-2xl bg-slate-900/80 border border-indigo-500/30 shadow-xl flex flex-col items-center justify-center space-y-1.5 text-xs text-indigo-300 animate-fadeIn">
+                            <div className="flex items-center space-x-3">
+                              <span className="flex h-3 w-3 rounded-full bg-cyan-400 animate-ping" />
+                              <span>Đang trích xuất &amp; tải video sạch trực tiếp từ CDN... Vui lòng đợi!</span>
+                            </div>
+                            <span className="text-[11px] text-slate-400">
+                              {trimEnabled
+                                ? 'Đang cắt đoạn theo thời gian bạn chọn (video 2K/4K dài vài phút có thể cần 1–3 phút tải về).'
+                                : 'Video 2K/4K dung lượng lớn có thể cần thêm ít thời gian tùy tốc độ mạng.'}
+                            </span>
                           </div>
                         )}
 

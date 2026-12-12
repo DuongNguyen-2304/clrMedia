@@ -282,11 +282,13 @@ def _build_format_selector(platform: str, quality: str = "best") -> str:
     if q.isdigit():
         target_h = int(q)
         if target_h > 1080:
-            # 2K/4K/8K (đặc biệt YouTube VP9/AV1): không ép avc1 để lấy đúng độ phân giải cao nhất
+            # 2K/4K/8K (đặc biệt YouTube VP9/AV1): ưu tiên audio m4a/aac để ffmpeg -c copy vào MP4 không bị treo (tránh mux opus webm vào mp4)
             return (
+                f'bestvideo[height<={target_h}][ext=mp4]+bestaudio[ext=m4a]/'
+                f'bestvideo[height<={target_h}]+bestaudio[ext=m4a]/'
                 f'bestvideo[height<={target_h}]+bestaudio/'
                 f'best[height<={target_h}]/'
-                'bestvideo+bestaudio/best'
+                'bestvideo+bestaudio[ext=m4a]/bestvideo+bestaudio/best'
             )
         return (
             f'bestvideo[height<={target_h}][vcodec^=avc1]+bestaudio[ext=m4a]/'
@@ -300,7 +302,7 @@ def _build_format_selector(platform: str, quality: str = "best") -> str:
     if platform in ["TikTok", "Douyin"]:
         return 'bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo[vcodec^=h264]+bestaudio/best[vcodec^=avc1]/best[vcodec^=h264]/best[vcodec!=none][acodec!=none]/best'
     if platform == "YouTube":
-        return 'bestvideo+bestaudio/best[ext=mp4]/best'
+        return 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best'
     if platform in ["Instagram", "Threads", "Facebook"]:
         return 'bestvideo[vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/bestvideo[vcodec^=h264]+bestaudio/bestvideo+bestaudio/best[ext=mp4]/best'
     if platform in ["Twitter / X", "X"]:
