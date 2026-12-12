@@ -67,6 +67,10 @@ export default function App() {
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadResult, setDownloadResult] = useState(null);
   const [downloadError, setDownloadError] = useState(null);
+  const [selectedQuality, setSelectedQuality] = useState('best');
+  const [videoInfo, setVideoInfo] = useState(null);
+  const [isProbingInfo, setIsProbingInfo] = useState(false);
+  const [probeError, setProbeError] = useState(null);
   const [batchUrls, setBatchUrls] = useState('');
   const [isBatchDownloading, setIsBatchDownloading] = useState(false);
   const [batchResult, setBatchResult] = useState(null);
@@ -220,21 +224,74 @@ export default function App() {
     return str;
   };
 
-  const handleDirectDownload = async () => {
+  const getApiBaseUrl = () =>
+    studioBaseUrl || (window.location.hostname.endsWith('github.io') ? 'https://clrmedia-stu.onrender.com' : '');
+
+  const handleProbeVideoInfo = async (urlToProbe) => {
+    const targetUrl = (urlToProbe ?? demoUrl).trim();
+    if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) return;
+
+    setIsProbingInfo(true);
+    setProbeError(null);
+    const apiBaseUrl = getApiBaseUrl();
+    try {
+      const response = await fetch(`${apiBaseUrl}/api/video-info`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: targetUrl })
+      });
+      const data = await response.json();
+      if (data.success) {
+        setVideoInfo(data);
+        if (data.qualities && data.qualities.length > 0) {
+          setSelectedQuality(data.qualities[0].value);
+        } else {
+          setSelectedQuality('best');
+        }
+      } else {
+        setVideoInfo(null);
+        setProbeError(sanitizeClientError(data.error));
+      }
+    } catch (err) {
+      setVideoInfo(null);
+      setProbeError(null);
+    } finally {
+      setIsProbingInfo(false);
+    }
+  };
+
+  // Tự động kiểm tra các độ phân giải khả dụng khi người dùng dán/nhập link hợp lệ
+  useEffect(() => {
+    const trimmed = demoUrl.trim();
+    if (!trimmed || !/^https?:\/\/.+\..+/i.test(trimmed)) {
+      setVideoInfo(null);
+      setProbeError(null);
+      setSelectedQuality('best');
+      return;
+    }
+    const timer = setTimeout(() => {
+      handleProbeVideoInfo(trimmed);
+    }, 650);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [demoUrl, studioBaseUrl]);
+
+  const handleDirectDownload = async (qualityOverride) => {
     if (!demoUrl.trim()) {
       setDownloadError('Vui lòng dán liên kết video hoặc âm thanh cần tải!');
       return;
     }
+    const chosenQuality = typeof qualityOverride === 'string' ? qualityOverride : selectedQuality;
     setDownloadError(null);
     setDownloadResult(null);
     setIsDownloading(true);
 
-    const apiBaseUrl = studioBaseUrl || (window.location.hostname.endsWith('github.io') ? 'https://clrmedia-stu.onrender.com' : '');
+    const apiBaseUrl = getApiBaseUrl();
     try {
       const response = await fetch(`${apiBaseUrl}/api/download`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: demoUrl.trim() })
+        body: JSON.stringify({ url: demoUrl.trim(), quality: chosenQuality })
       });
       const data = await response.json();
       if (data.success) {
@@ -264,7 +321,7 @@ export default function App() {
     setBatchResult(null);
     setIsBatchDownloading(true);
 
-    const apiBaseUrl = studioBaseUrl || (window.location.hostname.endsWith('github.io') ? 'https://clrmedia-stu.onrender.com' : '');
+    const apiBaseUrl = getApiBaseUrl();
     try {
       const response = await fetch(`${apiBaseUrl}/api/batch-download`, {
         method: 'POST',
@@ -517,7 +574,14 @@ export default function App() {
                             />
                             {demoUrl && (
                               <button
-                                onClick={() => { setDemoUrl(''); setDownloadResult(null); setDownloadError(null); }}
+                                onClick={() => {
+                                  setDemoUrl('');
+                                  setDownloadResult(null);
+                                  setDownloadError(null);
+                                  setVideoInfo(null);
+                                  setProbeError(null);
+                                  setSelectedQuality('best');
+                                }}
                                 className="text-slate-500 hover:text-slate-300 p-1 rounded-md transition-colors mr-1 shrink-0"
                                 title="Xóa nội dung"
                               >
@@ -536,7 +600,7 @@ export default function App() {
                           </div>
 
                           <button
-                            onClick={handleDirectDownload}
+                            onClick={() => handleDirectDownload()}
                             disabled={isDownloading}
                             className={`w-full sm:w-auto px-5 sm:px-7 py-3 sm:py-3.5 rounded-xl font-bold text-xs sm:text-sm transition-all flex items-center justify-center space-x-2 whitespace-nowrap active:scale-95 ${
                               isDownloading
@@ -552,11 +616,96 @@ export default function App() {
                             ) : (
                               <>
                                 <Download className="w-4 h-4" />
-                                <span>Tải Video Ngay</span>
+                                <span>
+                                  {selectedQuality === 'audio'
+                                    ? 'Tải MP3'
+                                    : selectedQuality && selectedQuality !== 'best'
+                                      ? `Tải ${selectedQuality}p`
+                                      : 'Tải Video Ngay'}
+                                </span>
                               </>
                             )}
                           </button>
                         </div>
+
+                        {/* BỘ CHỌN ĐỘ PHÂN GIẢI TỰ ĐỘNG SAU KHI DÁN LINK */}
+                        {isProbingInfo && !videoInfo && (
+                          <div className="mt-3 p-3 rounded-2xl bg-slate-900/70 border border-slate-700/60 flex items-center justify-center space-x-2.5 text-xs text-slate-300 animate-fadeIn">
+                            <RotateCw className="w-3.5 h-3.5 animate-spin text-cyan-400" />
+                            <span>Đang kiểm tra các độ phân giải tối đa của video...</span>
+                          </div>
+                        )}
+
+                        {probeError && !videoInfo && !downloadError && (
+                          <div className="mt-3 px-4 py-2.5 rounded-xl bg-amber-950/30 border border-amber-500/30 text-[11px] sm:text-xs text-amber-200 text-left animate-fadeIn">
+                            <span>Không lấy trước được danh sách độ phân giải ({probeError}). Bạn vẫn có thể bấm <strong>Tải Video Ngay</strong> để tải chất lượng cao nhất tự động.</span>
+                          </div>
+                        )}
+
+                        {videoInfo && videoInfo.qualities && videoInfo.qualities.length > 0 && !isDownloading && (
+                          <div className="mt-4 p-4 sm:p-5 rounded-2xl bg-slate-900/90 border border-indigo-500/30 shadow-xl backdrop-blur-xl text-left animate-fadeIn space-y-3.5">
+                            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                              {videoInfo.thumbnail_url && (
+                                <img
+                                  src={videoInfo.thumbnail_url}
+                                  alt={videoInfo.title}
+                                  className="w-24 h-14 object-cover rounded-lg border border-slate-700 shrink-0"
+                                />
+                              )}
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                                  <span className="px-2 py-0.5 rounded-md bg-indigo-500/20 border border-indigo-400/30 text-[10px] font-bold text-indigo-300">
+                                    {videoInfo.platform}
+                                  </span>
+                                  <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/30 text-[10px] font-bold text-emerald-300">
+                                    Tối đa: {videoInfo.max_label}
+                                  </span>
+                                  {videoInfo.duration && videoInfo.duration !== 'N/A' && (
+                                    <span className="text-[10px] text-slate-400 font-mono">{videoInfo.duration}</span>
+                                  )}
+                                </div>
+                                <p className="text-xs sm:text-sm font-semibold text-white line-clamp-1">
+                                  {videoInfo.title}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div>
+                              <div className="text-[11px] font-semibold text-slate-400 mb-2">
+                                Chọn độ phân giải cần tải xuống:
+                              </div>
+                              <div className="flex flex-wrap gap-2">
+                                {videoInfo.qualities.map((q) => {
+                                  const isActive = selectedQuality === q.value;
+                                  return (
+                                    <button
+                                      key={q.value}
+                                      type="button"
+                                      onClick={() => setSelectedQuality(q.value)}
+                                      className={`px-3 py-2 rounded-xl text-xs font-bold border transition-all flex items-center space-x-1.5 cursor-pointer ${
+                                        isActive
+                                          ? 'bg-gradient-to-r from-indigo-600 to-cyan-600 border-cyan-400 text-white shadow-lg shadow-cyan-500/20'
+                                          : 'bg-slate-950/70 border-slate-700/80 text-slate-300 hover:border-indigo-400/60 hover:text-white'
+                                      }`}
+                                    >
+                                      <span>{q.label}</span>
+                                      {q.fps > 30 && (
+                                        <span className={`px-1 py-0.5 rounded text-[9px] font-mono ${isActive ? 'bg-white/20 text-white' : 'bg-slate-800 text-cyan-300'}`}>
+                                          {q.fps}fps
+                                        </span>
+                                      )}
+                                      {q.filesize_mb && (
+                                        <span className={`text-[10px] font-normal ${isActive ? 'text-cyan-100' : 'text-slate-500'}`}>
+                                          ~{q.filesize_mb}MB
+                                        </span>
+                                      )}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          </div>
+                        )}
 
                         {/* TRẠNG THÁI ĐANG TẢI (PROGRESS CARD) */}
                         {isDownloading && (

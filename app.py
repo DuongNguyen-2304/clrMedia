@@ -19,6 +19,7 @@ from core.watermark_presets import (
 from core.video_downloader import (
     download_online_video,
     download_batch_videos,
+    probe_video_info,
     sanitize_downloader_error,
     normalize_media_for_compatibility
 )
@@ -929,9 +930,25 @@ STUDIO_JOBS = {}
 
 class DownloadRequest(BaseModel):
     url: str
+    quality: str = "best"
+
+class VideoInfoRequest(BaseModel):
+    url: str
 
 class BatchDownloadRequest(BaseModel):
     urls: List[str]
+
+@app.post("/api/video-info")
+async def api_video_info(req: VideoInfoRequest):
+    url = req.url.strip()
+    if not url or not (url.startswith("http://") or url.startswith("https://")):
+        return {"success": False, "error": "Vui lòng nhập đường link video hợp lệ (bắt đầu bằng http:// hoặc https://)."}
+    try:
+        info = probe_video_info(url)
+        return {"success": True, **info}
+    except Exception as e:
+        clean_err = sanitize_downloader_error(e, url)
+        return {"success": False, "error": clean_err}
 
 @app.post("/api/download")
 async def api_download_video(req: DownloadRequest):
@@ -939,7 +956,7 @@ async def api_download_video(req: DownloadRequest):
     if not url or not (url.startswith("http://") or url.startswith("https://")):
         return {"success": False, "error": "Vui lòng nhập đường link video hợp lệ (bắt đầu bằng http:// hoặc https://)."}
     try:
-        res = download_online_video(url, output_dir=DOWNLOAD_DIR)
+        res = download_online_video(url, output_dir=DOWNLOAD_DIR, quality=req.quality)
         return {
             "success": True,
             "title": res["title"],

@@ -97,7 +97,7 @@ def normalize_media_for_compatibility(filepath: str) -> str:
         cmd_v = [
             'ffprobe', '-v', 'error',
             '-select_streams', 'v:0',
-            '-show_entries', 'stream=codec_name,pix_fmt',
+            '-show_entries', 'stream=codec_name,pix_fmt,height',
             '-of', 'default=noprint_wrappers=1:nokey=1',
             filepath
         ]
@@ -105,6 +105,7 @@ def normalize_media_for_compatibility(filepath: str) -> str:
         v_lines = res_v.stdout.strip().splitlines()
         vcodec = v_lines[0].lower() if len(v_lines) > 0 else ""
         pix_fmt = v_lines[1].lower() if len(v_lines) > 1 else ""
+        v_height = int(v_lines[2]) if len(v_lines) > 2 and v_lines[2].isdigit() else 0
 
         cmd_a = [
             'ffprobe', '-v', 'error',
@@ -131,7 +132,9 @@ def normalize_media_for_compatibility(filepath: str) -> str:
             return filepath
 
         # Trường hợp 2: Tệp Video
-        needs_video_transcode = has_video and (vcodec not in ['h264', 'avc1'] or pix_fmt != 'yuv420p')
+        # Video > 1080p (2K/4K/8K, thường là VP9/AV1): giữ nguyên luồng gốc (-c:v copy) để không làm chậm/mất nét/tràn RAM
+        is_high_res = v_height > 1080
+        needs_video_transcode = has_video and not is_high_res and (vcodec not in ['h264', 'avc1'] or pix_fmt != 'yuv420p')
         needs_audio_transcode = has_audio and (acodec != 'aac')
 
         if not needs_video_transcode and not needs_audio_transcode:
@@ -173,15 +176,227 @@ def normalize_audio_stream(filepath: str) -> str:
     """Tương thích ngược với các module cũ gọi normalize_audio_stream."""
     return normalize_media_for_compatibility(filepath)
 
-def download_online_video(url: str, output_dir: str = "downloads", progress_callback = None) -> dict:
+def _format_quality_label(height: int) -> str:
+    """Chuyển chiều cao video (px) thành nhãn độ phân giải dễ hiểu."""
+    labels = {
+        4320: "4320p (8K)",
+        2160: "2160p (4K)",
+        1440: "1440p (2K)",
+        1080: "1080p (FHD)",
+        720: "720p (HD)",
+        480: "480p",
+        360: "360p",
+        240: "240p",
+        144: "144p",
+    }
+    return labels.get(height, f"{height}p")
+
+
+def _default_http_headers(platform: str) -> dict:
+    """Trả về HTTP headers mặc định phù hợp với từng nền tảng."""
+    headers = {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9,vi;q=0.8',
+        'Sec-Fetch-Mode': 'navigate'
+    }
+    if platform in ["Instagram", "Threads"]:
+        headers['Referer'] = 'https://www.instagram.com/'
+    elif platform in ["Twitter / X", "X"]:
+        headers['Referer'] = 'https://x.com/'
+    elif platform == "Bilibili":
+        headers['Referer'] = 'https://www.bilibili.com/'
+    return headers
+
+
+def _build_format_selector(platform: str, quality: str = "best") -> str:
+    """Tạo chuỗi chọn luồng tải tối ưu theo nền tảng và độ phân giải người dùng chọn."""
+    q = str(quality or "best").strip().lower()
+    if q == "audio" or platform == "SoundCloud":
+        return 'bestaudio/best'
+
+    # Khi người dùng chọn một độ phân giải cụ thể (vd: 2160, 1440, 1080, 720...)
+    if q.endswith('p'):
+        q = q[:-1]
+    if q.isdigit():
+        target_h = int(q)
+        if target_h > 1080:
+            # 2K/4K/8K (đặc biệt YouTube VP9/AV1): không ép avc1 để lấy đúng độ phân giải cao nhất
+            return (
+                f'bestvideo[height<={target_h}]+bestaudio/'
+                f'best[height<={target_h}]/'
+                'bestvideo+bestaudio/best'
+            )
+        return (
+            f'bestvideo[height<={target_h}][vcodec^=avc1]+bestaudio[ext=m4a]/'
+            f'bestvideo[height<={target_h}][ext=mp4]+bestaudio[ext=m4a]/'
+            f'bestvideo[height<={target_h}]+bestaudio/'
+            f'best[height<={target_h}][ext=mp4]/'
+            f'best[height<={target_h}]/best'
+        )
+
+    # Mặc định "best": ưu tiên độ phân giải cao nhất thực tế
+    if platform in ["TikTok", "Douyin"]:
+        return 'bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo[vcodec^=h264]+bestaudio/best[vcodec^=avc1]/best[vcodec^=h264]/best[vcodec!=none][acodec!=none]/best'
+    if platform == "YouTube":
+        return 'bestvideo+bestaudio/best[ext=mp4]/best'
+    if platform in ["Instagram", "Threads", "Facebook"]:
+        return 'bestvideo[vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/bestvideo[vcodec^=h264]+bestaudio/bestvideo+bestaudio/best[ext=mp4]/best'
+    if platform in ["Twitter / X", "X"]:
+        return 'best[ext=mp4]/best'
+    if platform == "Bilibili":
+        return 'bestvideo+bestaudio/best[ext=mp4]/best'
+    return 'bestvideo+bestaudio/best[ext=mp4]/best'
+
+
+def _probe_actual_resolution(filepath: str, info: dict) -> str:
+    """Đọc độ phân giải thực tế của tệp video sau khi tải."""
+    try:
+        cmd = [
+            'ffprobe', '-v', 'error',
+            '-select_streams', 'v:0',
+            '-show_entries', 'stream=width,height',
+            '-of', 'csv=s=x:p=0',
+            filepath
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+        out = res.stdout.strip()
+        if out and 'x' in out:
+            return out
+    except Exception:
+        pass
+    w = info.get('width')
+    h = info.get('height')
+    if w and h:
+        return f"{w}x{h}"
+    return "N/A"
+
+
+def probe_video_info(url: str) -> dict:
     """
-    Tải video trực tuyến từ Facebook, TikTok, Instagram Reels.
-    - Giữ nguyên 100% chất lượng gốc cao nhất (1080p, 2K, 4K).
+    Phân tích thông tin video và danh sách các độ phân giải có sẵn mà không tải tệp.
+    Hỗ trợ phát hiện chính xác lên tới 2160p (4K) / 4320p (8K) trên YouTube và các nền tảng khác.
+    """
+    platform = get_platform_name(url)
+    ydl_opts = {
+        'noplaylist': True,
+        'quiet': True,
+        'no_warnings': True,
+        'skip_download': True,
+        'http_headers': _default_http_headers(platform),
+    }
+    if platform in ["TikTok", "Douyin"]:
+        ydl_opts['extractor_args'] = {'tiktok': {'app_version': ['34.1.2']}}
+
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+            if not info:
+                raise RuntimeError("Không lấy được thông tin từ liên kết này.")
+
+            formats = info.get('formats') or []
+            duration = info.get('duration') or 0
+
+            # Tìm dung lượng luồng audio tốt nhất để ước lượng tổng dung lượng file
+            best_audio_bytes = 0
+            has_audio = False
+            for f in formats:
+                if f.get('acodec') and f.get('acodec') != 'none':
+                    has_audio = True
+                    sz = f.get('filesize') or f.get('filesize_approx') or 0
+                    if (f.get('vcodec') in (None, 'none')) and sz > best_audio_bytes:
+                        best_audio_bytes = sz
+
+            by_height = {}
+            for f in formats:
+                vcodec = f.get('vcodec')
+                if not vcodec or vcodec == 'none':
+                    continue
+                h = f.get('height')
+                if not isinstance(h, int) or h < 144:
+                    continue
+
+                fps = int(round(f.get('fps') or 0))
+                sz = f.get('filesize') or f.get('filesize_approx') or 0
+                is_video_only = (f.get('acodec') in (None, 'none'))
+                total_sz = (sz + best_audio_bytes) if (sz and is_video_only) else sz
+                ext = f.get('ext') or 'mp4'
+                tbr = f.get('tbr') or 0
+
+                prev = by_height.get(h)
+                # Ưu tiên bản có fps cao hơn hoặc bitrate/dung lượng tốt hơn ở cùng mức height
+                if prev is None or fps > prev['fps'] or (fps == prev['fps'] and tbr > prev['tbr']):
+                    by_height[h] = {
+                        'height': h,
+                        'label': _format_quality_label(h),
+                        'fps': fps,
+                        'ext': 'mp4',
+                        'raw_ext': ext,
+                        'filesize_mb': round(total_sz / (1024 * 1024), 1) if total_sz > 0 else None,
+                        'tbr': tbr,
+                    }
+
+            qualities = [
+                {
+                    'value': str(item['height']),
+                    'height': item['height'],
+                    'label': item['label'],
+                    'fps': item['fps'],
+                    'ext': item['ext'],
+                    'filesize_mb': item['filesize_mb'],
+                }
+                for item in sorted(by_height.values(), key=lambda x: x['height'], reverse=True)
+            ]
+
+            max_height = qualities[0]['height'] if qualities else (info.get('height') or 0)
+            if not qualities and platform != "SoundCloud" and info.get('height'):
+                h = int(info['height'])
+                qualities.append({
+                    'value': str(h),
+                    'height': h,
+                    'label': _format_quality_label(h),
+                    'fps': int(round(info.get('fps') or 0)),
+                    'ext': 'mp4',
+                    'filesize_mb': None,
+                })
+
+            if has_audio or platform == "SoundCloud":
+                qualities.append({
+                    'value': 'audio',
+                    'height': 0,
+                    'label': 'Chỉ âm thanh (MP3)',
+                    'fps': 0,
+                    'ext': 'mp3',
+                    'filesize_mb': round(best_audio_bytes / (1024 * 1024), 1) if best_audio_bytes > 0 else None,
+                })
+
+            return {
+                'title': info.get('title', 'Video'),
+                'platform': platform,
+                'duration': f"{int(duration // 60)}:{int(duration % 60):02d}" if duration else "N/A",
+                'thumbnail_url': info.get('thumbnail'),
+                'max_height': max_height,
+                'max_label': _format_quality_label(max_height) if max_height else ("MP3" if platform == "SoundCloud" else "Gốc"),
+                'qualities': qualities,
+            }
+    except Exception as e:
+        clean_msg = sanitize_downloader_error(e, url)
+        raise RuntimeError(clean_msg) from None
+
+
+def download_online_video(url: str, output_dir: str = "downloads", progress_callback = None, quality: str = "best") -> dict:
+    """
+    Tải video trực tuyến từ YouTube, Facebook, TikTok, Instagram Reels...
+    - Hỗ trợ chọn độ phân giải tùy ý lên tới tối đa của video (vd: 2160p 4K, 1440p 2K, 1080p, 720p...).
     - Tải luồng video sạch không chứa logo/watermark của nền tảng (đặc biệt là TikTok).
     - Bảo toàn 100% âm thanh giọng nói và nhạc nền gốc.
     """
     os.makedirs(output_dir, exist_ok=True)
     platform = get_platform_name(url)
+    q_clean = str(quality or "best").strip().lower()
+    if q_clean.endswith('p'):
+        q_clean = q_clean[:-1]
+    q_suffix = f"_{q_clean}p" if q_clean.isdigit() else ("_audio" if q_clean == "audio" else "")
 
     def ydl_hook(d):
         if progress_callback and d.get('status') == 'downloading':
@@ -192,7 +407,7 @@ def download_online_video(url: str, output_dir: str = "downloads", progress_call
                 progress_callback(pct, f"Đang tải {platform}... {int(pct * 100)}%")
 
     ydl_opts = {
-        'outtmpl': os.path.join(output_dir, '%(title).60s_%(id)s.%(ext)s'),
+        'outtmpl': os.path.join(output_dir, f'%(title).60s_%(id)s{q_suffix}.%(ext)s'),
         'merge_output_format': 'mp4',
         'noplaylist': True,
         'progress_hooks': [ydl_hook] if progress_callback else [],
@@ -201,43 +416,16 @@ def download_online_video(url: str, output_dir: str = "downloads", progress_call
         'retries': 3,
         'windowsfilenames': True,
         'restrictfilenames': True,
-        'http_headers': {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-            'Accept-Language': 'en-US,en;q=0.9,vi;q=0.8',
-            'Sec-Fetch-Mode': 'navigate'
-        }
+        'http_headers': _default_http_headers(platform),
+        'format': _build_format_selector(platform, q_clean),
     }
 
-    # Cấu hình tối ưu riêng cho từng nền tảng video & âm thanh
     if platform in ["TikTok", "Douyin"]:
-        # TikTok & Douyin: Ưu tiên stream H.264/avc1 sạch không logo từ CDN và âm thanh gốc
-        ydl_opts['format'] = 'bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo[vcodec^=h264]+bestaudio/best[vcodec^=avc1]/best[vcodec^=h264]/best[vcodec!=none][acodec!=none]/best'
         ydl_opts['extractor_args'] = {
             'tiktok': {
                 'app_version': ['34.1.2']
             }
         }
-    elif platform == "YouTube":
-        # YouTube: Hỗ trợ cả Shorts và Video chuẩn lên tới 4K 60FPS
-        ydl_opts['format'] = 'bestvideo[ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best'
-    elif platform in ["Instagram", "Threads"]:
-        ydl_opts['format'] = 'bestvideo[vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/bestvideo[vcodec^=h264]+bestaudio/bestvideo+bestaudio/best[ext=mp4]/best'
-        ydl_opts['http_headers']['Referer'] = 'https://www.instagram.com/'
-    elif platform == "Facebook":
-        ydl_opts['format'] = 'bestvideo[vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/bestvideo[vcodec^=h264]+bestaudio/bestvideo+bestaudio/best[ext=mp4]/best'
-    elif platform in ["Twitter / X", "X"]:
-        ydl_opts['format'] = 'best[ext=mp4]/best'
-        ydl_opts['http_headers']['Referer'] = 'https://x.com/'
-    elif platform == "Bilibili":
-        ydl_opts['format'] = 'bestvideo[vcodec^=avc1]+bestaudio/bestvideo+bestaudio/best[ext=mp4]/best'
-        ydl_opts['http_headers']['Referer'] = 'https://www.bilibili.com/'
-    elif platform == "SoundCloud":
-        # SoundCloud: Âm thanh chất lượng cao
-        ydl_opts['format'] = 'bestaudio/best'
-    else:
-        # Đa nền tảng (Pinterest, Reddit, CapCut, Vimeo, Kuaishou, Dailymotion... và 1.800+ web khác)
-        ydl_opts['format'] = 'bestvideo[vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/bestvideo[ext=mp4]+bestaudio/best[ext=mp4]/best'
 
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -274,7 +462,7 @@ def download_online_video(url: str, output_dir: str = "downloads", progress_call
             title = info.get('title', 'Video')
             is_audio_only = filepath.lower().endswith(('.mp3', '.m4a', '.opus', '.wav', '.flac', '.ogg', '.aac', '.weba'))
             
-            resolution = "Âm thanh MP3 (320kbps)" if is_audio_only else f"{info.get('width', 'N/A')}x{info.get('height', 'N/A')}"
+            resolution = "Âm thanh MP3 (320kbps)" if is_audio_only else _probe_actual_resolution(filepath, info)
             duration = info.get('duration', 0)
             thumbnail = info.get('thumbnail')
 
