@@ -496,7 +496,7 @@ def download_online_video(url: str, output_dir: str = "downloads", progress_call
             None,
             [(start_sec if start_sec is not None else 0.0, end_sec if end_sec is not None else float('inf'))]
         )
-        ydl_opts['force_keyframes_at_cuts'] = True
+        # Không bật force_keyframes_at_cuts để ffmpeg stream-copy (-c copy) siêu tốc & giữ nguyên 100% chất lượng 4K/2K gốc
 
     if platform in ["TikTok", "Douyin"]:
         ydl_opts['extractor_args'] = {

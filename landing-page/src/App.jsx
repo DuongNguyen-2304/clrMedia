@@ -222,7 +222,10 @@ export default function App() {
       if (/facebook/i.test(str)) {
         return 'Không thể tải video: Video Facebook này nằm trong nhóm kín hoặc ở chế độ riêng tư. Vui lòng chọn liên kết video công khai.';
       }
-      return 'Không thể tải video: Video này đang ở chế độ riêng tư hoặc yêu cầu quyền truy cập tài khoản. Vui lòng kiểm tra lại liên kết.';
+      if (/private|login|cookies|sign in|authentication|permission|access/i.test(str)) {
+        return 'Không thể tải video: Video này đang ở chế độ riêng tư hoặc yêu cầu quyền truy cập tài khoản. Vui lòng kiểm tra lại liên kết.';
+      }
+      return 'Không thể hoàn tất tải/cắt video từ máy chủ. Vui lòng thử lại hoặc chọn độ phân giải khác!';
     }
     return str;
   };
