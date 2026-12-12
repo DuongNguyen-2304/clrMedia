@@ -497,13 +497,9 @@ def download_online_video(url: str, output_dir: str = "downloads", progress_call
         'format': _build_format_selector(platform, q_clean),
     }
 
-    if start_sec is not None or end_sec is not None:
-        from yt_dlp.utils import download_range_func
-        ydl_opts['download_ranges'] = download_range_func(
-            None,
-            [(start_sec if start_sec is not None else 0.0, end_sec if end_sec is not None else float('inf'))]
-        )
-        # Không bật force_keyframes_at_cuts để ffmpeg stream-copy (-c copy) siêu tốc & giữ nguyên 100% chất lượng 4K/2K gốc
+    is_trimmed = (start_sec is not None or end_sec is not None)
+    trim_start = start_sec if start_sec is not None else 0.0
+    trim_dur = (end_sec - trim_start) if end_sec is not None else None
 
     if platform in ["TikTok", "Douyin"]:
         ydl_opts['extractor_args'] = {
@@ -512,17 +508,79 @@ def download_online_video(url: str, output_dir: str = "downloads", progress_call
             }
         }
 
+    def _headers_to_ffmpeg_arg(hdrs: dict) -> str:
+        return "".join(f"{k}: {v}\r\n" for k, v in (hdrs or {}).items())
+
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(url, download=True)
-            # Lấy đường dẫn file đã tải về
-            if 'requested_downloads' in info and len(info['requested_downloads']) > 0:
-                filepath = info['requested_downloads'][0]['filepath']
-            else:
-                filepath = ydl.prepare_filename(info)
-                if not os.path.exists(filepath):
-                    base, _ = os.path.splitext(filepath)
-                    filepath = base + ".mp4"
+            filepath = None
+            info = None
+
+            if is_trimmed:
+                # Tự cắt bằng ffmpeg với -avoid_negative_ts make_zero để giữ ĐỒNG BỘ 100% HÌNH/TIẾNG
+                # (tránh lỗi yt-dlp download_ranges ép cả video và audio về start_time=0 gây lệch ~1-2s theo keyframe)
+                try:
+                    info = ydl.extract_info(url, download=False)
+                    raw_out = ydl.prepare_filename(info)
+                    stem_out, _ = os.path.splitext(raw_out)
+                    target_ext = '.m4a' if q_clean == 'audio' else '.mp4'
+                    target_path = stem_out + target_ext
+
+                    req_formats = info.get('requested_formats') or []
+                    cmd_cut = ['ffmpeg', '-y', '-loglevel', 'error']
+
+                    if q_clean == 'audio' and info.get('url'):
+                        hdr_str = _headers_to_ffmpeg_arg(info.get('http_headers') or _default_http_headers(platform))
+                        if hdr_str:
+                            cmd_cut.extend(['-headers', hdr_str])
+                        cmd_cut.extend(['-ss', str(trim_start), '-i', info['url']])
+                        if trim_dur is not None:
+                            cmd_cut.extend(['-t', str(trim_dur)])
+                        cmd_cut.extend(['-vn', '-c:a', 'libmp3lame', '-b:a', '320k', stem_out + '.mp3'])
+                        target_path = stem_out + '.mp3'
+                    elif len(req_formats) >= 2:
+                        for rf in req_formats[:2]:
+                            hdr_str = _headers_to_ffmpeg_arg(rf.get('http_headers') or _default_http_headers(platform))
+                            if hdr_str:
+                                cmd_cut.extend(['-headers', hdr_str])
+                            cmd_cut.extend(['-ss', str(trim_start), '-i', rf['url']])
+                        if trim_dur is not None:
+                            cmd_cut.extend(['-t', str(trim_dur)])
+                        cmd_cut.extend(['-map', '0:v:0', '-map', '1:a:0', '-c', 'copy', '-avoid_negative_ts', 'make_zero', '-movflags', '+faststart', target_path])
+                    elif info.get('url'):
+                        hdr_str = _headers_to_ffmpeg_arg(info.get('http_headers') or _default_http_headers(platform))
+                        if hdr_str:
+                            cmd_cut.extend(['-headers', hdr_str])
+                        cmd_cut.extend(['-ss', str(trim_start), '-i', info['url']])
+                        if trim_dur is not None:
+                            cmd_cut.extend(['-t', str(trim_dur)])
+                        cmd_cut.extend(['-c', 'copy', '-avoid_negative_ts', 'make_zero', '-movflags', '+faststart', target_path])
+                    else:
+                        cmd_cut = None
+
+                    if cmd_cut:
+                        res_cut = subprocess.run(cmd_cut, capture_output=True, text=True)
+                        if res_cut.returncode == 0 and os.path.exists(target_path) and os.path.getsize(target_path) > 1024:
+                            filepath = target_path
+                except Exception:
+                    filepath = None
+
+            if filepath is None:
+                if is_trimmed:
+                    from yt_dlp.utils import download_range_func
+                    ydl_opts['download_ranges'] = download_range_func(
+                        None,
+                        [(trim_start, end_sec if end_sec is not None else float('inf'))]
+                    )
+                with yt_dlp.YoutubeDL(ydl_opts) as ydl_fb:
+                    info = ydl_fb.extract_info(url, download=True)
+                    if 'requested_downloads' in info and len(info['requested_downloads']) > 0:
+                        filepath = info['requested_downloads'][0]['filepath']
+                    else:
+                        filepath = ydl_fb.prepare_filename(info)
+                        if not os.path.exists(filepath):
+                            base, _ = os.path.splitext(filepath)
+                            filepath = base + ".mp4"
 
             # Chuẩn hóa toàn diện video & audio: Tương thích 100% Apple iOS (iPhone/iPad), Safari, Android, Windows
             filepath = normalize_media_for_compatibility(filepath)
