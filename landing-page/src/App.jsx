@@ -794,6 +794,25 @@ export default function App() {
                                 </div>
                               )}
                             </div>
+
+                            {/* NÚT TẢI VỀ NGAY BÊN DƯỚI BỘ CHỌN ĐỘ PHÂN GIẢI & THỜI GIAN */}
+                            <button
+                              type="button"
+                              onClick={() => handleDirectDownload()}
+                              disabled={isDownloading}
+                              className="w-full py-3.5 px-6 rounded-xl font-bold text-sm text-white bg-gradient-to-r from-indigo-600 via-indigo-500 to-cyan-500 hover:from-indigo-500 hover:to-cyan-400 shadow-lg shadow-indigo-600/30 transition-all flex items-center justify-center space-x-2 active:scale-[0.99] cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+                            >
+                              <Download className="w-4 h-4" />
+                              <span>
+                                {(() => {
+                                  const qObj = videoInfo.qualities.find((q) => q.value === selectedQuality);
+                                  const qLabel = qObj ? qObj.label : (selectedQuality === 'audio' ? 'MP3' : selectedQuality !== 'best' ? `${selectedQuality}p` : 'Video Chất Lượng Cao Nhất');
+                                  const hasTrim = trimEnabled && (startTime.trim() || endTime.trim());
+                                  const rangeText = hasTrim ? ` • Đoạn ${startTime.trim() || '0'} → ${endTime.trim() || 'hết'}` : '';
+                                  return `Tải Về ${qLabel}${rangeText}`;
+                                })()}
+                              </span>
+                            </button>
                           </div>
                         )}
 

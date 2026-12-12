@@ -98,14 +98,19 @@ def normalize_media_for_compatibility(filepath: str) -> str:
             'ffprobe', '-v', 'error',
             '-select_streams', 'v:0',
             '-show_entries', 'stream=codec_name,pix_fmt,height',
-            '-of', 'default=noprint_wrappers=1:nokey=1',
+            '-of', 'default=noprint_wrappers=1',
             filepath
         ]
         res_v = subprocess.run(cmd_v, capture_output=True, text=True)
-        v_lines = res_v.stdout.strip().splitlines()
-        vcodec = v_lines[0].lower() if len(v_lines) > 0 else ""
-        pix_fmt = v_lines[1].lower() if len(v_lines) > 1 else ""
-        v_height = int(v_lines[2]) if len(v_lines) > 2 and v_lines[2].isdigit() else 0
+        v_meta = {}
+        for line in res_v.stdout.strip().splitlines():
+            if '=' in line:
+                k, val = line.split('=', 1)
+                v_meta[k.strip()] = val.strip().lower()
+        vcodec = v_meta.get('codec_name', '')
+        pix_fmt = v_meta.get('pix_fmt', '')
+        raw_h = v_meta.get('height', '')
+        v_height = int(raw_h) if raw_h.isdigit() else 0
 
         cmd_a = [
             'ffprobe', '-v', 'error',
